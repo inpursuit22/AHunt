@@ -535,18 +535,18 @@
     overflow: hidden;
     border: 1.5px solid var(--mist2);
   }
-  .map-iframe {
+  #leaflet-map {
     width: 100%;
     height: 100%;
-    border: none;
-    display: block;
+    min-height: 580px;
   }
   @media (max-width: 700px) {
-    .map-frame-wrap { height: 400px; }
+    #leaflet-map { min-height: 380px; }
   }
   .map-open-all {
     position: absolute;
     bottom: 16px; right: 16px;
+    z-index: 1000;
   }
   .map-open-btn {
     display: inline-block;
@@ -561,6 +561,33 @@
     transition: background 0.2s;
   }
   .map-open-btn:hover { background: var(--olive); }
+  /* Leaflet popup styling */
+  .leaflet-popup-content-wrapper {
+    border-radius: 10px !important;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.15) !important;
+    font-family: 'DM Sans', sans-serif !important;
+    padding: 0 !important;
+    overflow: hidden;
+  }
+  .leaflet-popup-content { margin: 0 !important; }
+  .popup-inner {
+    padding: 14px 16px;
+    min-width: 200px;
+  }
+  .popup-name { font-weight: 700; font-size: 14px; margin-bottom: 3px; }
+  .popup-addr { font-size: 11px; color: #888; margin-bottom: 8px; }
+  .popup-cost { font-size: 13px; font-weight: 600; color: #4f5c22; margin-bottom: 10px; }
+  .popup-links { display: flex; gap: 8px; flex-wrap: wrap; }
+  .popup-links a {
+    font-size: 11px; font-weight: 600;
+    padding: 4px 10px; border-radius: 5px;
+    text-decoration: none; background: #eef3d8; color: #4f5c22;
+    transition: background 0.15s;
+  }
+  .popup-links a:hover { background: #6e8032; color: white; }
+  .popup-links a.red-link { background: #fdeaea; color: #c23535; }
+  .popup-links a.blue-link { background: #e4eefc; color: #1e4a7a; }
+  .office-popup .popup-name { color: #d4522f; }
 </style>
 </head>
 <body>
@@ -647,10 +674,7 @@
         <!-- injected by JS -->
       </div>
       <div class="map-frame-wrap">
-        <iframe id="map-iframe" class="map-iframe"
-          src="https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d49912.33!2d-77.09!3d38.80!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x89b7b0a8a8b8b8b8%3A0x0!2sSpringfield%2C%20VA!5e0!3m2!1sen!2sus!4v1"
-          allowfullscreen loading="lazy" referrerpolicy="no-referrer-when-downgrade">
-        </iframe>
+        <div id="leaflet-map"></div>
         <div class="map-open-all">
           <a id="map-open-all-link" href="#" target="_blank" class="map-open-btn">Open All in Google Maps ↗</a>
         </div>
@@ -996,7 +1020,7 @@ function buildMap() {
     sidebar.appendChild(el);
   });
 
-  setOverviewMap();
+  initLeafletMap();
 
   // "Open All" directions link: Springfield → all apartments
   const waypoints = APTS.slice(1).map(a => encodeURIComponent(a.addr + ', ' + a.city)).join('|');
@@ -1021,15 +1045,126 @@ function selectPin(idx, el, apt) {
   setAptMap(apt);
 }
 
+let leafletMap = null;
+let leafletMarkers = [];
+let leafletOfficeMarker = null;
+
+function initLeafletMap() {
+  if (leafletMap) return;
+
+  // Load Leaflet CSS + JS dynamically
+  if (!document.getElementById('leaflet-css')) {
+    const css = document.createElement('link');
+    css.id = 'leaflet-css';
+    css.rel = 'stylesheet';
+    css.href = 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css';
+    document.head.appendChild(css);
+  }
+
+  if (!window.L) {
+    const script = document.createElement('script');
+    script.src = 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js';
+    script.onload = () => createMap();
+    document.head.appendChild(script);
+  } else {
+    createMap();
+  }
+}
+
+function createMap() {
+  leafletMap = L.map('leaflet-map').setView([38.82, -77.09], 11);
+
+  // OpenStreetMap tiles — no API key needed
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+    maxZoom: 19,
+  }).addTo(leafletMap);
+
+  // Office marker
+  const officeIcon = L.divIcon({
+    html: `<div style="
+      background:#d4522f; color:white; border-radius:50%;
+      width:32px; height:32px; display:flex; align-items:center;
+      justify-content:center; font-size:14px; font-weight:800;
+      box-shadow:0 3px 10px rgba(0,0,0,0.3); border:2px solid white;">
+      ★</div>`,
+    className: '', iconSize: [32,32], iconAnchor: [16,16], popupAnchor: [0,-18]
+  });
+  const officePopup = `<div class="popup-inner office-popup">
+    <div class="popup-name">🏢 Your Office</div>
+    <div class="popup-addr">Springfield, VA 22150</div>
+    <div class="popup-links">
+      <a href="https://www.google.com/maps/search/?api=1&query=Springfield+VA+22150" target="_blank" class="blue-link">Open in Maps ↗</a>
+    </div>
+  </div>`;
+  leafletOfficeMarker = L.marker([OFFICE_LAT, OFFICE_LNG], {icon: officeIcon})
+    .addTo(leafletMap)
+    .bindPopup(officePopup, {maxWidth: 260});
+
+  // Apartment markers
+  APTS.forEach((apt, i) => {
+    const total = totalCost(apt);
+    const scoreColor = apt.score >= 8 ? '#6e8032' : apt.score >= 6 ? '#d4851c' : '#c23535';
+    const aptIcon = L.divIcon({
+      html: `<div style="
+        background:${scoreColor}; color:white; border-radius:50%;
+        width:30px; height:30px; display:flex; align-items:center;
+        justify-content:center; font-size:12px; font-weight:800;
+        box-shadow:0 3px 10px rgba(0,0,0,0.3); border:2px solid white;
+        cursor:pointer;">
+        ${i+1}</div>`,
+      className: '', iconSize: [30,30], iconAnchor: [15,15], popupAnchor: [0,-18]
+    });
+
+    const mapsUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(apt.addr + ' ' + apt.city)}`;
+    const directionsUrl = `https://www.google.com/maps/dir/?api=1&origin=${OFFICE_LAT},${OFFICE_LNG}&destination=${apt.lat},${apt.lng}&travelmode=driving`;
+    const popupHtml = `<div class="popup-inner">
+      <div class="popup-name">${apt.name}</div>
+      <div class="popup-addr">${apt.addr} · ${apt.city}</div>
+      <div class="popup-cost">${apt.highlight} · ~$${total.toLocaleString()}/mo all-in</div>
+      <div class="popup-links">
+        <a href="${mapsUrl}" target="_blank">📍 Maps</a>
+        <a href="${directionsUrl}" target="_blank" class="blue-link">🚗 Directions</a>
+        <a href="${apt.url}" target="_blank" class="red-link">🏠 Apt Site</a>
+      </div>
+    </div>`;
+
+    const marker = L.marker([apt.lat, apt.lng], {icon: aptIcon})
+      .addTo(leafletMap)
+      .bindPopup(popupHtml, {maxWidth: 260});
+
+    // Sync sidebar click → map popup
+    marker.on('popupopen', () => {
+      const card = document.getElementById(`map-card-${i}`);
+      if (card && !card.classList.contains('selected')) {
+        document.querySelectorAll('.map-pin-card').forEach(c => c.classList.remove('selected'));
+        card.classList.add('selected');
+        card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+    });
+    marker.on('popupclose', () => {
+      const card = document.getElementById(`map-card-${i}`);
+      if (card) card.classList.remove('selected');
+      selectedPin = null;
+    });
+
+    leafletMarkers.push(marker);
+  });
+}
+
 function setOverviewMap() {
-  const iframe = document.getElementById('map-iframe');
-  iframe.src = `https://maps.google.com/maps?q=Alexandria,+VA&t=m&z=11&output=embed`;
+  if (!leafletMap) return;
+  leafletMap.setView([38.82, -77.09], 11);
+  leafletMap.closePopup();
 }
 
 function setAptMap(apt) {
-  const iframe = document.getElementById('map-iframe');
-  const q = encodeURIComponent(apt.addr + ', ' + apt.city);
-  iframe.src = `https://maps.google.com/maps?q=${q}&t=m&z=15&output=embed`;
+  if (!leafletMap) return;
+  const idx = APTS.indexOf(apt);
+  leafletMap.setView([apt.lat, apt.lng], 15);
+  if (idx >= 0 && leafletMarkers[idx]) {
+    setTimeout(() => leafletMarkers[idx].openPopup(), 200);
+  }
 }
 
 </script>
